@@ -1,0 +1,509 @@
+
+<script type="module">
+import { initializeApp } from
+"https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
+
+import {
+  getAuth,
+  onAuthStateChanged,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  signOut
+} from
+"https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
+
+import {
+  getFirestore,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  serverTimestamp
+} from
+"https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
+
+import {
+  getStorage,
+  ref,
+  getDownloadURL
+} from
+"https://www.gstatic.com/firebasejs/11.10.0/firebase-storage.js";
+
+/* =================================
+   YOUR FIREBASE CONFIGURATION
+================================= */
+
+apiKey: "AIzaSyB2gqNK_R6z67WuSYBZtdFdka0dbjGbuuE",
+  authDomain: "xtrio-movies.firebaseapp.com",
+  projectId: "xtrio-movies",
+  storageBucket: "xtrio-movies.firebasestorage.app",
+  messagingSenderId: "284173392107",
+  appId: "1:284173392107:web:7db77db01763a6b10e86ae"
+};
+
+/* =================================
+   CONNECT FIREBASE
+================================= */
+
+const app = initializeApp(firebaseConfig);
+
+const auth = getAuth(app);
+const db = getFirestore(app);
+const storage = getStorage(app);
+
+const $ = id => document.getElementById(id);
+
+let currentUser = null;
+let memberProfile = null;
+let allMovies = [];
+let selectedMovie = null;
+let registerMode = false;
+
+/* =================================
+   AUTHENTICATION
+================================= */
+
+$("loginOpen").onclick = () => {
+  $("authModal").style.display = "flex";
+};
+
+$("closeAuth").onclick = () => {
+  $("authModal").style.display = "none";
+};
+
+$("switchAuth").onclick = () => {
+  registerMode = !registerMode;
+
+  $("authHeading").textContent =
+    registerMode ? "Create Your Account" : "Member Login";
+
+  $("authSubmit").textContent =
+    registerMode ? "Register Account" : "Login";
+
+  $("displayName").style.display =
+    registerMode ? "block" : "none";
+
+  $("switchAuth").textContent =
+    registerMode ? "Login Instead" : "Create Account";
+
+  $("switchDescription").textContent =
+    registerMode ? "Already registered?" : "Don't have an account?";
+
+  $("authMessage").textContent = "";
+};
+
+/* =================================
+   REGISTER / LOGIN
+================================= */
+
+$("authSubmit").onclick = async () => {
+  const email = $("emailInput").value.trim();
+  const password = $("passwordInput").value;
+  const displayName = $("displayName").value.trim();
+
+  $("authMessage").textContent = "";
+
+  if (!email || !password) {
+    $("authMessage").textContent =
+      "Enter your email and password.";
+    return;
+  }
+
+  if (password.length < 6) {
+    $("authMessage").textContent =
+      "Password must be at least 6 characters.";
+    return;
+  }
+
+  try {
+    $("authSubmit").disabled = true;
+
+    if (registerMode) {
+      if (!displayName) {
+        $("authMessage").textContent =
+          "Enter your name.";
+        return;
+      }
+
+      const result = await createUserWithEmailAndPassword(
+        auth,
+        email,
+        password
+      );
+
+      await setDoc(doc(db, "users", result.user.uid), {
+        email: result.user.email,
+        displayName,
+        createdAt: serverTimestamp()
+      });
+
+    } else {
+      await signInWithEmailAndPassword(
+        auth,
+        email,
+        password
+      );
+    }
+
+    $("authModal").style.display = "none";
+    $("passwordInput").value = "";
+
+  } catch (error) {
+    $("authMessage").textContent = error.message;
+  } finally {
+    $("authSubmit").disabled = false;
+  }
+};
+
+/* =================================
+   LOGOUT
+================================= */
+
+$("logoutBtn").onclick = async () => {
+  try {
+    await signOut(auth);
+  } catch (error) {
+    alert(error.message);
+  }
+};
+
+/* =================================
+   MEMBER LOGIN STATE
+================================= */
+
+onAuthStateChanged(auth, async user => {
+  currentUser = user;
+  memberProfile = null;
+
+  if (user) {
+    $("loginOpen").style.display = "none";
+    $("logoutBtn").style.display = "block";
+    $("memberEmail").textContent = user.email;
+
+    try {
+      const profile = await getDoc(
+        doc(db, "users", user.uid)
+      );
+
+      if (profile.exists()) {
+        memberProfile = profile.data();
+      }
+    } catch (error) {
+      console.error("Member profile error:", error);
+    }
+  } else {
+    $("loginOpen").style.display = "block";
+    $("logoutBtn").style.display = "none";
+    $("memberEmail").textContent = "";
+  }
+
+  updateMemberDisplay();
+  renderMovies();
+});
+
+/* =================================
+   PREMIUM MEMBERSHIP CHECK
+================================= */
+
+function hasPremiumAccess() {
+  if (!currentUser || !memberProfile) return false;
+
+  if (memberProfile.subscriptionStatus !== "active") {
+    return false;
+  }
+
+  const expiry = memberProfile.subscriptionExpiresAt;
+  if (!expiry) return false;
+
+  const expiryDate = expiry.toDate
+    ? expiry.toDate()
+    : new Date(expiry);
+
+  return !isNaN(expiryDate.getTime()) &&
+    expiryDate > new Date();
+}
+
+function updateMemberDisplay() {
+  if (!currentUser) {
+    $("memberTitle").textContent = "Welcome, Movie Fan!";
+    $("memberStatus").textContent =
+      "Sign in to access your member account.";
+    $("premiumLabel").textContent = "FREE MEMBER";
+    return;
+  }
+
+  const name = memberProfile?.displayName ||
+    currentUser.email.split("@")[0];
+
+  $("memberTitle").textContent = "Welcome, " + name;
+
+  if (hasPremiumAccess()) {
+    $("memberStatus").textContent =
+      "Your premium membership is active.";
+    $("premiumLabel").textContent = "PREMIUM MEMBER";
+  } else {
+    $("memberStatus").textContent =
+      "Your account is currently a free membership.";
+    $("premiumLabel").textContent = "FREE MEMBER";
+  }
+}
+
+/* =================================
+   LOAD MOVIES FROM FIRESTORE
+================================= */
+
+async function loadMovies() {
+  try {
+    const snapshot = await getDocs(
+      collection(db, "movies")
+    );
+
+    allMovies = snapshot.docs
+      .map(item => ({
+        id: item.id,
+        ...item.data()
+      }))
+      .filter(movie => movie.status === "published");
+
+    allMovies.sort((a, b) =>
+      (b.createdAt?.seconds || 0) -
+      (a.createdAt?.seconds || 0)
+    );
+
+    createCategoryOptions();
+    renderMovies();
+
+  } catch (error) {
+    $("movieGrid").textContent =
+      "Firebase error: " + error.message;
+  }
+}
+
+/* =================================
+   MOVIE CATEGORIES
+================================= */
+
+function createCategoryOptions() {
+  const select = $("categoryFilter");
+
+  select.innerHTML =
+    '<option value="all">All Categories</option>';
+
+  const categories = [
+    ...new Set(
+      allMovies.map(m => m.category).filter(Boolean)
+    )
+  ];
+
+  categories.sort().forEach(category => {
+    const option = document.createElement("option");
+    option.value = category;
+    option.textContent = category;
+    select.appendChild(option);
+  });
+}
+
+/* =================================
+   DISPLAY MOVIES
+================================= */
+
+function renderMovies() {
+  const grid = $("movieGrid");
+  grid.innerHTML = "";
+
+  const search = $("searchInput").value.toLowerCase();
+  const category = $("categoryFilter").value;
+  const access = $("accessFilter").value;
+
+  const filtered = allMovies.filter(movie => {
+    const title = (movie.title || "").toLowerCase();
+    const description = (movie.description || "").toLowerCase();
+
+    return (
+      (title.includes(search) || description.includes(search)) &&
+      (category === "all" || movie.category === category) &&
+      (access === "all" || (movie.access || "free") === access)
+    );
+  });
+
+  if (!filtered.length) {
+    grid.innerHTML =
+      '<p class="empty">No movies found.</p>';
+    return;
+  }
+
+  filtered.forEach(movie => {
+    const card = document.createElement("article");
+    card.className = "movie-card";
+
+    const image = document.createElement("img");
+    image.src = movie.posterUrl || "";
+    image.alt = movie.title || "Movie poster";
+
+    const info = document.createElement("div");
+    info.className = "movie-info";
+
+    const title = document.createElement("h3");
+    title.textContent = movie.title || "Untitled";
+
+    const details = document.createElement("p");
+    details.textContent =
+      (movie.category || "Movie") +
+      " • " + (movie.year || "");
+
+    const tag = document.createElement("div");
+    tag.className = "access-tag";
+    tag.textContent =
+      (movie.access || "free").toUpperCase() + " MOVIE";
+
+    info.append(title, details, tag);
+    card.append(image, info);
+
+    card.onclick = () => showMovieDetails(movie);
+
+    grid.appendChild(card);
+  });
+}
+
+/* =================================
+   MOVIE DETAILS
+================================= */
+
+function showMovieDetails(movie) {
+  selectedMovie = movie;
+
+  $("detailPoster").src = movie.posterUrl || "";
+  $("detailTitle").textContent = movie.title || "Movie";
+  $("detailCategory").textContent =
+    (movie.category || "Movie") + " • " + (movie.year || "");
+
+  $("detailDescription").textContent =
+    movie.description || "No description available.";
+
+  $("detailAccess").textContent =
+    "Access: " + (movie.access || "free").toUpperCase();
+
+  $("detailMessage").textContent = "";
+  $("movieModal").style.display = "flex";
+}
+
+$("closeMovie").onclick = () => {
+  $("movieModal").style.display = "none";
+};
+
+$("backBtn").onclick = () => {
+  $("movieModal").style.display = "none";
+};
+
+/* =================================
+   PLAY MOVIE FROM FIREBASE STORAGE
+================================= */
+
+$("watchBtn").onclick = async () => {
+  if (!selectedMovie) return;
+
+  if (!currentUser) {
+    $("movieModal").style.display = "none";
+    $("authModal").style.display = "flex";
+    $("authMessage").textContent =
+      "Please sign in to watch movies.";
+    return;
+  }
+
+  if (
+    selectedMovie.access === "premium" &&
+    !hasPremiumAccess()
+  ) {
+    $("detailMessage").textContent =
+      "An active premium membership is required.";
+    return;
+  }
+
+  if (!selectedMovie.videoPath) {
+    $("detailMessage").textContent =
+      "Movie video is not available.";
+    return;
+  }
+
+  try {
+    $("watchBtn").disabled = true;
+    $("watchBtn").textContent = "Loading...";
+
+    const videoRef = ref(
+      storage,
+      selectedMovie.videoPath
+    );
+
+    const videoURL = await getDownloadURL(videoRef);
+
+    $("videoPlayer").src = videoURL;
+    $("videoPlayer").load();
+
+    $("playerTitle").textContent = selectedMovie.title;
+    $("movieModal").style.display = "none";
+    $("playerModal").style.display = "flex";
+
+    try {
+      await $("videoPlayer").play();
+    } catch {
+      $("playerMessage").textContent =
+        "Press Play to start watching.";
+    }
+
+  } catch (error) {
+    $("detailMessage").textContent =
+      "Video error: " + error.message;
+  } finally {
+    $("watchBtn").disabled = false;
+    $("watchBtn").textContent = "Watch Movie";
+  }
+};
+
+/* =================================
+   CLOSE VIDEO PLAYER
+================================= */
+
+$("closePlayer").onclick = () => {
+  $("videoPlayer").pause();
+  $("videoPlayer").removeAttribute("src");
+  $("videoPlayer").load();
+  $("playerModal").style.display = "none";
+};
+
+/* =================================
+   SEARCH AND FILTER
+================================= */
+
+$("searchInput").addEventListener(
+  "input",
+  renderMovies
+);
+
+$("categoryFilter").addEventListener(
+  "change",
+  renderMovies
+);
+
+$("accessFilter").addEventListener(
+  "change",
+  renderMovies
+);
+
+/* =================================
+   EXPLORE BUTTON
+================================= */
+
+$("exploreBtn").onclick = () => {
+  $("catalogue").scrollIntoView({
+    behavior: "smooth"
+  });
+};
+
+/* =================================
+   START APPLICATION
+================================= */
+
+loadMovies();
+
+</script>
